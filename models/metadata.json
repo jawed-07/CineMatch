@@ -1,0 +1,6 @@
+{
+    "project": "CineMatch AI",
+    "collaborative_model": "KNNWithMeans",
+    "hybrid_alpha": 0.7,
+    "version": "0.1.0"
+}
