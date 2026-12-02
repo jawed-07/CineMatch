@@ -1,6 +1,142 @@
 {
     "project": "CineMatch AI",
-    "collaborative_model": "KNNWithMeans",
-    "hybrid_alpha": 0.7,
-    "version": "0.1.0"
+    "collaborative_model": {
+        "type": "KNNWithMeans",
+        "library": "scikit-surprise",
+        "k": 20,
+        "min_k": 3,
+        "sim_options": {
+            "name": "cosine",
+            "user_based": true
+        },
+        "trainset_users": 6040,
+        "trainset_items": 3683,
+        "trainset_ratings": 800167
+    },
+    "hybrid_alpha": 0.5,
+    "version": "0.2.0",
+    "dataset": "MovieLens 1M",
+    "dataset_stats": {
+        "total_ratings": 1000209,
+        "train_ratings": 800167,
+        "test_ratings": 200042,
+        "users": 6040,
+        "catalog_movies": 3883,
+        "rated_movies": 3706
+    },
+    "split": {
+        "method": "sklearn.model_selection.train_test_split",
+        "test_size": 0.2,
+        "random_state": 42
+    },
+    "content_model": {
+        "type": "TfidfVectorizer",
+        "stop_words": "english",
+        "ngram_range": [
+            1,
+            2
+        ],
+        "matrix_shape": [
+            3883,
+            11703
+        ]
+    },
+    "relevance_threshold": 4.0,
+    "evaluation": {
+        "full_test_ratings": 200042,
+        "rating_prediction": {
+            "Global Mean Baseline": {
+                "MAE": 0.936,
+                "RMSE": 1.1197
+            },
+            "Movie Mean Baseline": {
+                "MAE": 0.7852,
+                "RMSE": 0.9824
+            },
+            "Collaborative (KNNWithMeans)": {
+                "MAE": 0.7648,
+                "RMSE": 0.9594
+            },
+            "Hybrid (alpha=0.5)": {
+                "MAE": 1.2925,
+                "RMSE": 1.4937
+            }
+        },
+        "ranking_top_10": {
+            "Popularity Baseline": {
+                "Precision@10": 0.0885,
+                "Recall@10": 0.054,
+                "NDCG@10": 0.1027,
+                "evaluated_users": 200
+            },
+            "Content-Based (alpha=0.0)": {
+                "Precision@10": 0.029,
+                "Recall@10": 0.0254,
+                "NDCG@10": 0.0368,
+                "evaluated_users": 200
+            },
+            "Collaborative (alpha=1.0)": {
+                "Precision@10": 0.0145,
+                "Recall@10": 0.0061,
+                "NDCG@10": 0.011,
+                "evaluated_users": 200
+            },
+            "Hybrid (alpha=0.5)": {
+                "Precision@10": 0.058,
+                "Recall@10": 0.0526,
+                "NDCG@10": 0.0726,
+                "evaluated_users": 200
+            },
+            "Hybrid (alpha=0.7)": {
+                "Precision@10": 0.0365,
+                "Recall@10": 0.0257,
+                "NDCG@10": 0.0404,
+                "evaluated_users": 200
+            }
+        },
+        "validation_alpha_sweep": [
+            {
+                "alpha": 0.0,
+                "Precision@10": 0.031,
+                "Recall@10": 0.0216,
+                "NDCG@10": 0.0382,
+                "evaluated_users": 200
+            },
+            {
+                "alpha": 0.3,
+                "Precision@10": 0.058,
+                "Recall@10": 0.0384,
+                "NDCG@10": 0.0683,
+                "evaluated_users": 200
+            },
+            {
+                "alpha": 0.5,
+                "Precision@10": 0.069,
+                "Recall@10": 0.0439,
+                "NDCG@10": 0.0755,
+                "evaluated_users": 200
+            },
+            {
+                "alpha": 0.7,
+                "Precision@10": 0.044,
+                "Recall@10": 0.0254,
+                "NDCG@10": 0.0422,
+                "evaluated_users": 200
+            },
+            {
+                "alpha": 0.9,
+                "Precision@10": 0.0265,
+                "Recall@10": 0.0146,
+                "NDCG@10": 0.0237,
+                "evaluated_users": 200
+            },
+            {
+                "alpha": 1.0,
+                "Precision@10": 0.018,
+                "Recall@10": 0.0096,
+                "NDCG@10": 0.0153,
+                "evaluated_users": 200
+            }
+        ]
+    }
 }

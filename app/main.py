@@ -1,318 +1,195 @@
+"""
+CineMatch AI — FastAPI Backend Application.
+
+Provides personalized collaborative, hybrid, content-similar, and popularity-based
+movie recommendation endpoints backed by the verified MovieLens 1M ML pipeline.
+"""
+
+from __future__ import annotations
 
 import logging
-import traceback
+import os
+from contextlib import asynccontextmanager
 from pathlib import Path
 
-import joblib
-import numpy as np
-import pandas as pd
-from fastapi import FastAPI, HTTPException, Query
-from sklearn.metrics.pairwise import cosine_similarity
+from fastapi import FastAPI, HTTPException, Path as ApiPath, Query
+from fastapi.middleware.cors import CORSMiddleware
 
+from app.recommender import DEFAULT_HYBRID_ALPHA, RecommenderService
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+MODEL_DIR = PROJECT_ROOT / "models"
+API_VERSION = "0.4.0"
+
+_service: RecommenderService | None = None
+
+
+def get_recommender() -> RecommenderService:
+    """Return the singleton RecommenderService, loading it once if needed."""
+    global _service
+    if _service is None:
+        logger.info("Loading CineMatch AI model artifacts from %s", MODEL_DIR)
+        _service = RecommenderService(MODEL_DIR)
+        logger.info(
+            "Model artifacts loaded: %d movies, %d users",
+            len(_service.movie_lookup),
+            len(_service.train_by_user),
+        )
+    return _service
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    """Load ML artifacts once at application startup."""
+    get_recommender()
+    yield
 
 
 app = FastAPI(
     title="CineMatch AI",
     description="Personalized movie recommendation API",
-    version="0.3.1",
+    version=API_VERSION,
+    lifespan=lifespan,
+)
+
+# CORS configuration for local frontend development (override via CORS_ORIGINS env var)
+_default_origins = ["http://localhost:3000", "http://127.0.0.1:3000"]
+_env_origins = os.getenv("CORS_ORIGINS", "")
+_allow_origins = (
+    [origin.strip() for origin in _env_origins.split(",") if origin.strip()]
+    if _env_origins.strip()
+    else _default_origins
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_allow_origins,
+    allow_credentials="*" not in _allow_origins,
+    allow_methods=["GET", "OPTIONS"],
+    allow_headers=["*"],
 )
 
 
 # --------------------------------------------------
-# 1. Load model artifacts
+# System endpoints
 # --------------------------------------------------
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-MODEL_DIR = PROJECT_ROOT / "models"
-
-model = joblib.load(MODEL_DIR / "collaborative_model.pkl")
-movies = pd.read_pickle(MODEL_DIR / "movies.pkl")
-train_ratings = pd.read_pickle(MODEL_DIR / "train_ratings.pkl")
-
-tfidf_matrix = joblib.load(MODEL_DIR / "tfidf_matrix.pkl")
-movie_to_idx_raw = joblib.load(MODEL_DIR / "movie_to_idx.pkl")
-
-
-# --------------------------------------------------
-# 2. Prepare catalog and lookup tables
-# --------------------------------------------------
-
-catalog_movie_ids = set(
-    train_ratings["movieId"].astype(int).unique()
-)
-
-movie_lookup = movies.copy()
-movie_lookup["movieId"] = movie_lookup["movieId"].astype(int)
-movie_lookup = movie_lookup.set_index("movieId")
-
-movie_to_idx = {
-    int(movie_id): int(index)
-    for movie_id, index in movie_to_idx_raw.items()
-    if 0 <= int(index) < tfidf_matrix.shape[0]
-}
-
-
-# --------------------------------------------------
-# 3. Shared helper: build content preference scores
-# --------------------------------------------------
-
-def calculate_content_scores(user_id: int):
-    user_history = train_ratings[
-        train_ratings["userId"] == user_id
-    ]
-
-    if user_history.empty:
-        raise HTTPException(
-            status_code=404,
-            detail=f"No training history found for user {user_id}",
-        )
-
-    rated_movies = user_history[
-        user_history["movieId"].isin(movie_to_idx)
-    ]
-
-    if rated_movies.empty:
-        raise HTTPException(
-            status_code=400,
-            detail="No rated movies available for content recommendations",
-        )
-
-    rated_movie_ids = rated_movies["movieId"].astype(int).tolist()
-
-    rated_indices = [
-        movie_to_idx[movie_id]
-        for movie_id in rated_movie_ids
-    ]
-
-    ratings = rated_movies["rating"].to_numpy(dtype=float)
-    centered_ratings = ratings - ratings.mean()
-
-    # Build a single 2D user profile: shape (1, number_of_features).
-    user_profile = (
-        tfidf_matrix[rated_indices].T @ centered_ratings
-    ).reshape(1, -1)
-
-    content_scores = cosine_similarity(
-        user_profile, tfidf_matrix
-    ).ravel()
-
-    return user_history, content_scores
-
-
-# --------------------------------------------------
-# 4. Home and health endpoints
-# --------------------------------------------------
 
 @app.get("/")
 def home():
     return {
         "project": "CineMatch AI",
         "status": "running",
-        "version": "0.3.1",
+        "version": API_VERSION,
     }
 
 
 @app.get("/health")
 def health_check():
+    service = get_recommender()
     return {
         "status": "healthy",
-        "collaborative_model_loaded": model is not None,
-        "content_model_loaded": tfidf_matrix is not None,
-        "movie_count": len(movie_lookup),
+        "version": API_VERSION,
+        "collaborative_model_loaded": service.cf_model is not None,
+        "content_model_loaded": service.tfidf_matrix is not None,
+        "movie_count": len(service.movie_lookup),
+        "user_count": len(service.train_by_user),
+        "default_hybrid_alpha": DEFAULT_HYBRID_ALPHA,
     }
 
 
 # --------------------------------------------------
-# 5. Collaborative filtering recommendations
+# Recommendation endpoints
 # --------------------------------------------------
+
 
 @app.get("/recommendations/{user_id}")
 def get_recommendations(
-    user_id: int,
+    user_id: int = ApiPath(..., ge=1, description="MovieLens user ID"),
     top_n: int = Query(default=10, ge=1, le=50),
 ):
-    user_history = train_ratings[
-        train_ratings["userId"] == user_id
-    ]
+    service = get_recommender()
+    return service.get_collaborative_recommendations(user_id=user_id, top_n=top_n)
 
-    if user_history.empty:
-        raise HTTPException(
-            status_code=404,
-            detail=f"No training history found for user {user_id}",
-        )
-
-    seen_movies = set(
-        user_history["movieId"].astype(int)
-    )
-
-    candidates = catalog_movie_ids - seen_movies
-    scored_movies = []
-
-    for movie_id in candidates:
-        if movie_id not in movie_lookup.index:
-            continue
-
-        prediction = model.predict(user_id, int(movie_id))
-        movie = movie_lookup.loc[movie_id]
-
-        scored_movies.append({
-            "movie_id": int(movie_id),
-            "title": str(movie["title"]),
-            "genres": str(movie["genres"]),
-            "predicted_rating": round(float(prediction.est), 3),
-        })
-
-    scored_movies.sort(
-        key=lambda item: item["predicted_rating"],
-        reverse=True,
-    )
-
-    recommendations = scored_movies[:top_n]
-
-    return {
-        "user_id": user_id,
-        "count": len(recommendations),
-        "model": "KNNWithMeans",
-        "recommendations": recommendations,
-    }
-
-
-# --------------------------------------------------
-# 6. Hybrid recommendation engine
-# --------------------------------------------------
 
 @app.get("/hybrid-recommendations/{user_id}")
 def get_hybrid_recommendations(
-    user_id: int,
+    user_id: int = ApiPath(..., ge=1, description="MovieLens user ID"),
     top_n: int = Query(default=10, ge=1, le=50),
-    alpha: float = Query(default=0.7, ge=0.0, le=1.0),
+    alpha: float = Query(default=DEFAULT_HYBRID_ALPHA, ge=0.0, le=1.0),
 ):
-    user_history, content_scores = calculate_content_scores(user_id)
-
-    seen_movies = set(
-        user_history["movieId"].astype(int)
+    service = get_recommender()
+    return service.get_hybrid_recommendations(
+        user_id=user_id, top_n=top_n, alpha=alpha
     )
 
-    candidates = catalog_movie_ids - seen_movies
-    scored_movies = []
 
-    for movie_id in candidates:
-        if movie_id not in movie_to_idx:
-            continue
-
-        if movie_id not in movie_lookup.index:
-            continue
-
-        prediction = model.predict(user_id, int(movie_id))
-        collaborative_score = float(prediction.est)
-
-        content_score = float(
-            content_scores[movie_to_idx[movie_id]]
-        )
-
-        # Initial heuristic to blend CF and content scores.
-        content_rating = max(
-            1.0,
-            min(5.0, 3.0 + 2.0 * content_score),
-        )
-
-        hybrid_score = (
-            alpha * collaborative_score
-            + (1.0 - alpha) * content_rating
-        )
-
-        movie = movie_lookup.loc[movie_id]
-
-        scored_movies.append({
-            "movie_id": int(movie_id),
-            "title": str(movie["title"]),
-            "genres": str(movie["genres"]),
-            "collaborative_score": round(collaborative_score, 3),
-            "content_score": round(content_score, 3),
-            "hybrid_score": round(hybrid_score, 3),
-        })
-
-    scored_movies.sort(
-        key=lambda item: item["hybrid_score"],
-        reverse=True,
-    )
-
-    recommendations = scored_movies[:top_n]
-
+@app.get("/popular")
+def get_popular_movies(
+    top_n: int = Query(default=10, ge=1, le=50),
+):
+    service = get_recommender()
+    movies_list = service.get_popular(top_n=top_n)
     return {
-        "user_id": user_id,
-        "count": len(recommendations),
-        "model": "Hybrid KNNWithMeans + TF-IDF",
-        "weights": {
-            "collaborative": alpha,
-            "content": round(1.0 - alpha, 2),
-        },
-        "recommendations": recommendations,
+        "count": len(movies_list),
+        "source": "popularity_training_only",
+        "recommendations": movies_list,
     }
 
 
 # --------------------------------------------------
-# 7. Temporary diagnostic endpoints
+# Movie catalog & similarity endpoints
 # --------------------------------------------------
 
-@app.get("/debug/hybrid")
-def debug_hybrid():
-    return {
-        "tfidf_shape": list(tfidf_matrix.shape),
-        "mapping_count": len(movie_to_idx),
-        "ratings_columns": list(train_ratings.columns),
-        "movies_columns": list(movies.columns),
-        "user_1841_ratings": int(
-            (train_ratings["userId"] == 1841).sum()
-        ),
-        "mapped_rated_movies": int(
-            train_ratings[
-                (train_ratings["userId"] == 1841)
-                & train_ratings["movieId"].isin(movie_to_idx)
-            ].shape[0]
-        ),
-    }
+
+@app.get("/movies")
+def list_movies(
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    search: str | None = Query(default=None, description="Case-insensitive title search"),
+    genre: str | None = Query(default=None, description="Exact genre name filter"),
+):
+    service = get_recommender()
+    return service.list_movies(
+        page=page, page_size=page_size, search=search, genre=genre
+    )
 
 
-@app.get("/debug/hybrid-calculation")
-def debug_hybrid_calculation():
-    try:
-        user_id = 1841
-        user_history, content_scores = calculate_content_scores(user_id)
+@app.get("/movies/{movie_id}")
+def get_movie_details(
+    movie_id: int = ApiPath(..., ge=1, description="MovieLens movie ID"),
+):
+    service = get_recommender()
+    movie = service.get_movie(movie_id)
+    if movie is None:
+        raise HTTPException(status_code=404, detail=f"Movie {movie_id} not found")
+    return movie
 
-        rated_movies = user_history[
-            user_history["movieId"].isin(movie_to_idx)
-        ]
 
-        rated_indices = [
-            movie_to_idx[int(movie_id)]
-            for movie_id in rated_movies["movieId"]
-        ]
+@app.get("/movies/{movie_id}/similar")
+def get_similar_movies(
+    movie_id: int = ApiPath(..., ge=1, description="MovieLens movie ID"),
+    top_n: int = Query(default=10, ge=1, le=50),
+):
+    service = get_recommender()
+    result = service.get_similar_movies(movie_id=movie_id, top_n=top_n)
+    if result is None:
+        raise HTTPException(status_code=404, detail=f"Movie {movie_id} not found")
+    return result
 
-        user_profile = (
-            tfidf_matrix[rated_indices].T
-            @ (
-                rated_movies["rating"].to_numpy(dtype=float)
-                - rated_movies["rating"].mean()
-            )
-        ).reshape(1, -1)
 
-        return {
-            "status": "success",
-            "rated_movies": len(rated_indices),
-            "user_profile_shape": list(user_profile.shape),
-            "content_scores_shape": list(content_scores.shape),
-            "sample_scores": content_scores[:5].tolist(),
-        }
+# --------------------------------------------------
+# User history endpoint
+# --------------------------------------------------
 
-    except Exception as exc:
-        logger.exception("Hybrid calculation diagnostic failed")
-        return {
-            "status": "error",
-            "error_type": type(exc).__name__,
-            "error": str(exc),
-            "traceback": traceback.format_exc(),
-        }
+
+@app.get("/users/{user_id}/history")
+def get_user_history(
+    user_id: int = ApiPath(..., ge=1, description="MovieLens user ID"),
+    limit: int = Query(default=50, ge=1, le=500),
+):
+    service = get_recommender()
+    return service.get_user_history(user_id=user_id, limit=limit)
