@@ -1,3 +1,6 @@
 
 # Large trained model
 models/collaborative_model.pkl
+
+# Python virtual environment
+.venv/
