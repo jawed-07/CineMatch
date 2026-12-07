@@ -1,6 +1,13 @@
-
 # Large trained model
 models/collaborative_model.pkl
 
 # Python virtual environment
 .venv/
+
+# Python cache and test artifacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Jupyter checkpoints
+.ipynb_checkpoints/
