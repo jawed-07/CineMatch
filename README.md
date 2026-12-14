@@ -215,8 +215,50 @@ curl "http://127.0.0.1:8000/hybrid-recommendations/1841?top_n=2&alpha=0.5"
 
 ---
 
-## 9. Current Project Status
+## 9. OTT Streaming Frontend (`frontend/`)
+
+### Tech Stack
+- **Next.js 16 (App Router)** + **TypeScript** + **Tailwind CSS v4**
+- **Framer Motion** (cinematic hero transitions, hover zoom, modals, reduced-motion support)
+- **Lucide React** + self-hosted variable fonts (`Space Grotesk`, `Manrope`, `DM Sans`)
+- **Dual Themes**: Obsidian Dark (`#0B0A10` + `#8B5CF6`) and Daylight Light (`#F7F5FA` + `#7C3AED`) with persistence and no initial theme flash.
+
+### Pages & Features
+- **`/` (Home)**: Full-width cinematic `HeroBanner` + 9 horizontal content shelves (*Picked for You*, *Trending Now* Top 10, *CineMatch Recommendations* 16:9 shelf, *Because You Watched*, *Hidden Gems*, *Popular Movies*, *Top Rated*, *Explore by Genre*, *Recently Discovered*).
+- **`/discover` & `/movies`**: Live-suggestion search bar, genre chips, sorting, `2:3` poster / `16:9` landscape view toggle, and pagination.
+- **`/trending`**: Top 10 ranked shelf and Top 40 Bayesian-weighted classics.
+- **`/movies/[id]`**: Full-width backdrop, `2:3` poster, metadata, watchlist action, TF-IDF *Similar Films*, and *Picked for You*.
+- **`/watchlist`**: Local saved-movie collection with sorting and empty state.
+- **`/profile`**: *Your Taste DNA* — favourite genres, rating distribution (`1★`–`5★`), and training history.
+- **`/settings`**: Theme toggle, active User ID switcher (including cold-start testing), hybrid $\alpha$ slider, and live `/health` monitor.
+
+### Running Backend + Frontend Together
+Open two terminals in the project root:
+
+**Terminal 1 — FastAPI Backend (`http://127.0.0.1:8000`)**
+```powershell
+.\.venv\Scripts\Activate.ps1
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+```
+
+**Terminal 2 — Next.js Frontend (`http://localhost:3000`)**
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+
+### Optional: Real Movie Posters via TMDB
+Add a free TMDB API key to `frontend/.env.local` (kept server-side in `/api/artwork`, never exposed to the browser):
+```env
+NEXT_PUBLIC_API_URL=http://127.0.0.1:8000
+TMDB_API_KEY=your_tmdb_api_key_here
+```
+
+---
+
+## 10. Current Project Status
 
 - **Phase 1 (ML Pipeline)**: Complete, reproducible, and verified (`scripts/train_models.py`, `scripts/evaluate_models.py`, `notebooks/01_data_inspection.ipynb`, `models/metadata.json`).
 - **Phase 2 (FastAPI Backend)**: Complete and verified (`app/recommender.py`, `app/main.py`, `tests/test_api.py`).
-- **Next Phase (Phase 3)**: Build the frontend UI against `http://127.0.0.1:8000`.
+- **Phase 3 (OTT Frontend)**: Complete and verified (`frontend/`, `npm run build` passing across all 13 routes).
