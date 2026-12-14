@@ -11,3 +11,10 @@ __pycache__/
 
 # Jupyter checkpoints
 .ipynb_checkpoints/
+
+# Frontend dependencies, build & env
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+.env*
+!.env.example
